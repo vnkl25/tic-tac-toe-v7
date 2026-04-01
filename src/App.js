@@ -3,7 +3,7 @@ import { auth, provider } from "./firebase";
 import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
 
 import { db } from "./firebase";
-import { collection, doc, setDoc, getDocs } from "firebase/firestore";
+import { collection, doc, setDoc, getDoc, getDocs } from "firebase/firestore";
 
 import { storage } from "./firebase";
 import { ref, uploadBytes, getDownloadURL, listAll } from "firebase/storage";
@@ -67,6 +67,12 @@ function Game({ user }) {
   const xIsNext = currentMove % 2 === 0;
   const currentSquares = history[currentMove];
 
+  // Added state to get user info
+  const [firstName, setFirstName] = useState(null);
+  const [lastName, setLastName] = useState(null);
+  const [preferredName, setPreferredName] = useState(null)
+  const [email, setEmail] = useState(null);
+
   // Added state to display all users 
   const [allUsers, setAllUsers] = useState([]);
 
@@ -98,23 +104,51 @@ function Game({ user }) {
     );
   });
 
+  // Added load current user info on mount (if exists) and prefill form
+  useEffect(() => {
+    const loadUser = async () => {
+      if (!user) return;
+
+      const docRef = doc(db, "users", user.uid);
+      const docSnap = await getDoc(docRef);
+
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        setFirstName(data.firstName || "");
+        setLastName(data.lastName || "");
+        setPreferredName(data.preferredName || "");
+        setEmail(data.email || user.email);
+      } else {
+        setEmail(user.email || "");
+      }
+    };
+    loadUser();
+  }, [user]);
+
   // Added save current user info to Firestore 
   const saveUser = async () => {
     if (!user) return;
 
     try {
-      await setDoc(doc(db, "users", user.uid), {
-        name: user.displayName,
-        email: user.email,
-      });
-      console.log("User info saved!");
+      await setDoc(
+        doc(db, "users", user.uid),
+        {
+          firstName,
+          lastName,
+          preferredName,
+          email, 
+        },
+        { merge: true }
+      );
+
       alert("Saved user info!");
     } catch (err) {
       console.error("Saving error:", err);
     }
   };
 
-    // Added retrieve all users from Firestore 
+
+  // Added retrieve all users from Firestore 
   const showAllUsers = async () => {
     try {
       const querySnapshot = await getDocs(collection(db, "users"));
@@ -134,35 +168,18 @@ function Game({ user }) {
     }
   };
 
-// Added upload file
-const uploadFile = async () => {
-  if (!file) return;
+  // Added upload file
+  const uploadFile = async () => {
+    if (!file) return;
 
-  try {
-    const fileRef = ref(storage, `uploads/${user.uid}/${file.name}`);
-    await uploadBytes(fileRef, file);
-
-    alert("File uploaded!");
-
-    // reload files after upload
-    const listRef = ref(storage, `uploads/${user.uid}/`);
-    const res = await listAll(listRef);
-
-    const urls = await Promise.all(
-      res.items.map((item) => getDownloadURL(item))
-    );
-
-    setFiles(urls);
-  } catch (err) {
-    console.error("Upload error:", err);
-  }
-};
-
-// Added load files on mount
-useEffect(() => {
-  const loadFiles = async () => {
     try {
-      const listRef = ref(storage, `uploads/${user.uid}/`); 
+      const fileRef = ref(storage, `uploads/${user.uid}/${file.name}`);
+      await uploadBytes(fileRef, file);
+
+      alert("File uploaded!");
+
+      // reload files after upload
+      const listRef = ref(storage, `uploads/${user.uid}/`);
       const res = await listAll(listRef);
 
       const urls = await Promise.all(
@@ -171,18 +188,35 @@ useEffect(() => {
 
       setFiles(urls);
     } catch (err) {
-      console.error("Error loading files:", err);
+      console.error("Upload error:", err);
     }
   };
 
-  loadFiles();
-}, [user.uid]);
+  // Added load files on mount
+  useEffect(() => {
+    const loadFiles = async () => {
+      try {
+        const listRef = ref(storage, `uploads/${user.uid}/`); 
+        const res = await listAll(listRef);
+
+        const urls = await Promise.all(
+          res.items.map((item) => getDownloadURL(item))
+        );
+
+        setFiles(urls);
+      } catch (err) {
+        console.error("Error loading files:", err);
+      }
+    };
+
+    loadFiles();
+  }, [user.uid]);
 
   return (
     <div className="game">
       {/* Added logout */} 
       <div style={{ position: 'absolute', top: '10px', left: '20px' }}>
-        <p>Welcome, {user.displayName}</p>
+        <p>Welcome, {preferredName || user.displayName}</p>
         <button onClick={() => signOut(auth)}>Logout</button>
       </div>
 
@@ -192,6 +226,21 @@ useEffect(() => {
 
       <div className="game-info" style={{ marginTop: '100px' }}>
         <ol>{moves}</ol>
+
+        {/* Update user info form */}
+        <div style={{ marginTop: "20px" }}>
+          <h3>Update Your Info</h3>
+          <input placeholder="First Name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+          <br /><br />
+          <input placeholder="Last Name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
+          <br /><br />
+          <input placeholder="Preferred Name" value={preferredName} onChange={(e) => setPreferredName(e.target.value)} />
+          <br /><br />
+          <input placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <br /><br />
+          <button onClick={saveUser}>Save Changes</button>
+        </div>
+
         {/* Added Firestore UI */}
         <div style={{ marginTop: "20px" }}>
           <button onClick={saveUser}>Save My Info</button>
@@ -207,7 +256,7 @@ useEffect(() => {
               <h3>All Players:</h3>
               {allUsers.map((u, index) => (
                 <p key={index}>
-                  {u.name} - {u.email} 
+                  {u.preferredName} - {u.name} - {u.email} 
                 </p>
               ))}
             </div>
